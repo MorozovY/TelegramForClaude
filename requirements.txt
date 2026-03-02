@@ -1,0 +1,28 @@
+# Claude Telegram Control - Dependencies
+# Generated: 2026-03-02
+
+# Web framework
+fastapi>=0.100.0,<1.0.0
+uvicorn[standard]>=0.23.0,<1.0.0
+
+# Claude Agent SDK
+claude-code-sdk>=0.1.0,<1.0.0
+
+# Redis async client
+redis>=5.0.0,<6.0.0
+
+# HTTP client for webhooks
+httpx>=0.25.0,<1.0.0
+
+# Data validation
+pydantic>=2.0.0,<3.0.0
+pydantic-settings>=2.0.0,<3.0.0
+
+# Environment variables
+python-dotenv>=1.0.0,<2.0.0
+
+# Testing
+pytest>=7.0.0,<9.0.0
+pytest-asyncio>=0.21.0,<1.0.0
+fakeredis>=2.20.0,<3.0.0
+httpx  # also used for TestClient
