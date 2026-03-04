@@ -1,0 +1,419 @@
+{
+  "name": "Claude Telegram Control",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "claude-events",
+        "options": {}
+      },
+      "id": "webhook-events",
+      "name": "Webhook Claude Events",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [250, 300],
+      "webhookId": "claude-events"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Check webhook secret from Vault\nconst secret = $input.first().json.headers['x-webhook-secret'];\nconst expectedSecret = $env.CLAUDE_WEBHOOK_SECRET;\n\nif (secret !== expectedSecret) {\n  throw new Error('Invalid webhook secret');\n}\n\nconst body = $input.first().json.body;\nconst chatId = $env.CLAUDE_CHAT_ID;\n\nreturn [{\n  json: {\n    chatId: chatId,\n    text: `[${body.project_name}] ${body.payload.message}`,\n    sessionId: body.session_id,\n    eventType: body.event_type,\n    buttons: body.payload.buttons || []\n  }\n}];"
+      },
+      "id": "code-process",
+      "name": "Process Event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [470, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "condition-permission",
+              "leftValue": "={{ $json.eventType }}",
+              "rightValue": "permission_request",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-permission",
+      "name": "Is Permission Request?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [690, 300]
+    },
+    {
+      "parameters": {
+        "operation": "sendMessage",
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {}
+      },
+      "id": "telegram-notify",
+      "name": "Telegram Notification",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [910, 400],
+      "credentials": {
+        "telegramApi": {
+          "id": "claude-bot",
+          "name": "Claude Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "sendMessage",
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "replyMarkup": "inlineKeyboard",
+          "inlineKeyboard": {
+            "rows": [
+              {
+                "row": {
+                  "buttons": [
+                    {
+                      "text": "Approve",
+                      "additionalFields": {
+                        "callback_data": "={{ $json.sessionId + ':approve' }}"
+                      }
+                    },
+                    {
+                      "text": "Deny",
+                      "additionalFields": {
+                        "callback_data": "={{ $json.sessionId + ':deny' }}"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "id": "telegram-permission",
+      "name": "Telegram Permission Request",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [910, 200],
+      "credentials": {
+        "telegramApi": {
+          "id": "claude-bot",
+          "name": "Claude Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "updates": ["callback_query"],
+        "additionalFields": {}
+      },
+      "id": "telegram-trigger",
+      "name": "Telegram Callback",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.1,
+      "position": [250, 600],
+      "webhookId": "telegram-claude-callback",
+      "credentials": {
+        "telegramApi": {
+          "id": "claude-bot",
+          "name": "Claude Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const callback = $input.first().json;\nconst data = callback.callback_query.data;\nconst [sessionId, action] = data.split(':');\nconst userId = callback.callback_query.from.id.toString();\n\nreturn [{\n  json: {\n    sessionId,\n    action,\n    userId,\n    callbackQueryId: callback.callback_query.id\n  }\n}];"
+      },
+      "id": "code-callback",
+      "name": "Parse Callback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [470, 600]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8000/api/session/action",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-User-ID",
+              "value": "={{ $json.userId }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "session_id",
+              "value": "={{ $json.sessionId }}"
+            },
+            {
+              "name": "action",
+              "value": "={{ $json.action }}"
+            },
+            {
+              "name": "user_id",
+              "value": "={{ $json.userId }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "http-action",
+      "name": "Send Action to FastAPI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [690, 600]
+    },
+    {
+      "parameters": {
+        "operation": "answerQuery",
+        "queryId": "={{ $('Parse Callback').item.json.callbackQueryId }}",
+        "additionalFields": {
+          "text": "={{ $('Parse Callback').item.json.action === 'approve' ? 'Approved' : 'Denied' }}"
+        }
+      },
+      "id": "telegram-answer",
+      "name": "Answer Callback",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [910, 600],
+      "credentials": {
+        "telegramApi": {
+          "id": "claude-bot",
+          "name": "Claude Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "updates": ["message"],
+        "additionalFields": {}
+      },
+      "id": "telegram-message-trigger",
+      "name": "Telegram Message",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.1,
+      "position": [250, 800],
+      "webhookId": "telegram-claude-message",
+      "credentials": {
+        "telegramApi": {
+          "id": "claude-bot",
+          "name": "Claude Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const msg = $input.first().json.message;\nconst text = msg.text || '';\nconst userId = msg.from.id.toString();\nconst chatId = msg.chat.id;\n\n// Parse /start command: /start ProjectName prompt text here\nif (text.startsWith('/start ')) {\n  const args = text.replace('/start ', '').trim();\n  const spaceIndex = args.indexOf(' ');\n  let projectName, prompt;\n  if (spaceIndex > 0) {\n    projectName = args.substring(0, spaceIndex);\n    prompt = args.substring(spaceIndex + 1).trim();\n  } else {\n    projectName = args;\n    prompt = 'Help with this project';\n  }\n  return [{\n    json: {\n      type: 'start',\n      projectName,\n      prompt,\n      userId,\n      chatId\n    }\n  }];\n}\n\n// Parse /cancel command\nif (text === '/cancel') {\n  return [{\n    json: {\n      type: 'cancel',\n      userId,\n      chatId\n    }\n  }];\n}\n\n// Regular message - send to active session\nreturn [{\n  json: {\n    type: 'message',\n    content: text,\n    userId,\n    chatId\n  }\n}];"
+      },
+      "id": "code-message",
+      "name": "Parse Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [470, 800]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "condition-start",
+              "leftValue": "={{ $json.type }}",
+              "rightValue": "start",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-start",
+      "name": "Is Start Command?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [690, 800]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8000/api/session/start",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-User-ID",
+              "value": "={{ $json.userId }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "project_name",
+              "value": "={{ $json.projectName }}"
+            },
+            {
+              "name": "prompt",
+              "value": "={{ $json.prompt }}"
+            },
+            {
+              "name": "user_id",
+              "value": "={{ $json.userId }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "http-start",
+      "name": "Start Session",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [910, 750]
+    }
+  ],
+  "connections": {
+    "Webhook Claude Events": {
+      "main": [
+        [
+          {
+            "node": "Process Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process Event": {
+      "main": [
+        [
+          {
+            "node": "Is Permission Request?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Permission Request?": {
+      "main": [
+        [
+          {
+            "node": "Telegram Permission Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Callback": {
+      "main": [
+        [
+          {
+            "node": "Parse Callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Callback": {
+      "main": [
+        [
+          {
+            "node": "Send Action to FastAPI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Action to FastAPI": {
+      "main": [
+        [
+          {
+            "node": "Answer Callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Message": {
+      "main": [
+        [
+          {
+            "node": "Parse Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Message": {
+      "main": [
+        [
+          {
+            "node": "Is Start Command?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Start Command?": {
+      "main": [
+        [
+          {
+            "node": "Start Session",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

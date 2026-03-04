@@ -90,10 +90,27 @@ pytest
 
 ## n8n Workflow
 
-В корне проекта находятся примеры workflow для n8n:
-- `n8n-workflow.json` — полный workflow
-- `n8n-workflow-simple.json` — упрощённая версия
-- `n8n-workflow-import.json` — для импорта
+Файл `n8n-workflow.json` содержит workflow для n8n. Секреты хранятся в HashiCorp Vault.
+
+### Настройка Vault
+
+Добавьте секреты в Vault:
+```bash
+vault kv put secret/claude-telegram \
+  webhook_secret="<your-webhook-secret>" \
+  chat_id="<your-telegram-chat-id>" \
+  bot_token="<your-telegram-bot-token>"
+```
+
+### Настройка n8n
+
+1. Создайте Telegram Credentials в n8n с именем "Claude Bot"
+2. Импортируйте `n8n-workflow.json`
+3. Перезапустите n8n для загрузки секретов из Vault
+
+Workflow использует переменные окружения:
+- `$env.CLAUDE_WEBHOOK_SECRET` — секрет для аутентификации webhook
+- `$env.CLAUDE_CHAT_ID` — ID чата Telegram для уведомлений
 
 ## Лицензия
 
